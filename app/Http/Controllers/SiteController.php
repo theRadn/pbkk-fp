@@ -32,7 +32,16 @@ class SiteController extends Controller
         $space = $this->projects->accessibleWorkspace($project);
         abort_unless($space, 404);
 
-        $request->query->set('project', (string) $space->id);
+        $projectId = (string) $space->id;
+        $request->query->set('project', $projectId);
+
+        // Ensure /site/{id} has a trailing slash so relative assets resolve under /site/{id}/
+        if ($path === '' && !str_ends_with($request->getRequestUri(), '/')) {
+            $query = $request->getQueryString();
+            $target = "/site/{$projectId}/" . ($query ? "?{$query}" : '');
+
+            return redirect($target, 302);
+        }
 
         $fullPath = $this->resolveProjectFile($path);
         abort_unless($fullPath && is_file($fullPath), 404);
@@ -40,11 +49,18 @@ class SiteController extends Controller
         $ext = strtolower(pathinfo($fullPath, PATHINFO_EXTENSION));
 
         if ($ext === 'php') {
-            return $this->runPhpFile($request, $fullPath);
+            return $this->runPhpFile($request, $fullPath, $projectId);
         }
 
         $mime = $this->files->mimeType($ext);
         abort_unless($mime !== null, 403, 'Tipe file ini tidak didukung untuk situs proyek.');
+
+        if (in_array($ext, ['html', 'htm'], true)) {
+            $html = (string) file_get_contents($fullPath);
+            $html = $this->rewriteHtmlBase($html, $projectId);
+
+            return Response::make($html, 200, $this->previewHeaders('text/html; charset=UTF-8'));
+        }
 
         return Response::file($fullPath, [
             'Content-Type' => $mime,
@@ -73,7 +89,7 @@ class SiteController extends Controller
     }
 
     /** Jalankan file PHP proyek di container; jangan pernah fallback ke proses Laravel. */
-    private function runPhpFile(Request $request, string $fullPath): HttpResponse
+    private function runPhpFile(Request $request, string $fullPath, string $projectId): HttpResponse
     {
         $result = $this->previewRunner->runPhp($this->files->basePath(), $fullPath, $request);
         if (!$result['ok']) {
@@ -91,7 +107,32 @@ class SiteController extends Controller
         $status = (int) ($result['status'] ?? 200);
         $contentType = $this->resolveOutputContentType($output, (string) ($result['content_type'] ?? ''));
 
+        if (str_contains(strtolower($contentType), 'text/html')) {
+            $output = $this->rewriteHtmlBase($output, $projectId);
+        }
+
         return Response::make($output, $status, $this->previewHeaders($contentType));
+    }
+
+    private function rewriteHtmlBase(string $html, string $projectId): string
+    {
+        $basePrefix = "/site/{$projectId}/";
+        $baseTag = '<base href="' . $basePrefix . '">';
+
+        if (!preg_match('/<base\b/i', $html)) {
+            if (preg_match('/<head\b[^>]*>/i', $html, $match, PREG_OFFSET_CAPTURE)) {
+                $insertPos = $match[0][1] + strlen($match[0][0]);
+                $html = substr_replace($html, "\n" . $baseTag, $insertPos, 0);
+            }
+        }
+
+        $quotedPrefix = preg_quote($basePrefix, '/');
+
+        return (string) preg_replace_callback(
+            '/\b(href|src|action)=(["\'])\/(?!\/|' . $quotedPrefix . '|site\/' . preg_quote($projectId, '/') . '\/)([^"\']*)\2/i',
+            fn(array $m) => $m[1] . '=' . $m[2] . $basePrefix . $m[3] . $m[2],
+            $html
+        );
     }
 
     /** Tentukan Content-Type berdasarkan header PHP atau auto-deteksi JSON. */
