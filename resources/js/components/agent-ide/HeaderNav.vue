@@ -3,6 +3,7 @@ connect with ../../composables/useIdeApi.ts, ../../composables/useIdeState.ts, .
 connect with ../../app/Http/Controllers/SiteController.php, ./EditorPane.vue -->
 <script setup lang="ts">
 import { isLight, toggleTheme } from '@/composables/useTheme';
+import { router } from '@inertiajs/vue3';
 import { computed, inject } from 'vue';
 import type { IdeApi } from '@/composables/useIdeApi';
 import type { useIdeState } from '@/composables/useIdeState';
@@ -34,10 +35,7 @@ const { state, projectId } = inject<{
   projectId?: { value: string };
 }>('ide')!;
 
-const csrfToken =
-  typeof document === 'undefined'
-    ? ''
-    : document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
+const logout = () => router.post('/logout');
 
 const kernelText = computed(() => {
   const k = state.kernels.value;
@@ -228,17 +226,16 @@ const siteUrl = computed(() =>
         <i :class="isLight ? 'fa-solid fa-moon' : 'fa-solid fa-sun'"></i>
       </button>
 
-      <form action="/logout" method="POST">
-        <input type="hidden" name="_token" :value="csrfToken" />
-        <button
-          type="submit"
-          title="Keluar dari akun"
-          class="px-2 py-1 text-slate-500 hover:text-slate-200 hover:bg-slate-800/80 text-xs rounded-md flex items-center gap-1.5 transition"
-        >
-          <i class="fa-solid fa-right-from-bracket text-[11px]"></i>
-          <span class="hidden lg:inline">Keluar</span>
-        </button>
-      </form>
+      <button
+        type="button"
+        title="Keluar dari akun"
+        class="px-2 py-1 text-slate-500 hover:text-slate-200 hover:bg-slate-800/80 text-xs rounded-md flex items-center gap-1.5 transition"
+        @click="logout"
+      >
+        <i class="fa-solid fa-right-from-bracket text-[11px]"></i>
+        <span class="hidden lg:inline">Keluar</span>
+      </button>
     </div>
   </header>
 </template>
+

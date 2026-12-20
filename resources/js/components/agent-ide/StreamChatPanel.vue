@@ -141,9 +141,10 @@ onBeforeUnmount(() => {
   if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
 });
 
-function csrf(): string {
+function xsrfToken(): string {
   if (typeof document === 'undefined') return '';
-  return (document.querySelector('meta[name="csrf-token"]') as HTMLMetaElement)?.content || '';
+  const match = document.cookie.match(/(?:^|;\s*)XSRF-TOKEN=([^;]+)/);
+  return match ? decodeURIComponent(match[1]) : '';
 }
 
 function scrollBottom() {
@@ -216,9 +217,10 @@ async function sendPrompt(text: string, options: StreamStartOptions): Promise<bo
   try {
     const response = await fetch(api.agentStreamUrl(), {
       method: 'POST',
+      credentials: 'same-origin',
       headers: {
         'Content-Type': 'application/json',
-        'X-CSRF-TOKEN': csrf(),
+        'X-XSRF-TOKEN': xsrfToken(),
         Accept: 'text/event-stream',
       },
       body: JSON.stringify({

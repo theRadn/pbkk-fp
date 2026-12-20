@@ -23,9 +23,10 @@ const props = defineProps<{ projects: Project[] }>();
 const mine = computed(() => props.projects.filter((p) => p.role === 'owner'));
 const shared = computed(() => props.projects.filter((p) => p.role === 'member'));
 
-function csrfToken(): string {
+function xsrfToken(): string {
     if (typeof document === 'undefined') return '';
-    return document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
+    const match = document.cookie.match(/(?:^|;\s*)XSRF-TOKEN=([^;]+)/);
+    return match ? decodeURIComponent(match[1]) : '';
 }
 
 async function api<T = any>(
@@ -35,8 +36,9 @@ async function api<T = any>(
 ): Promise<T> {
     const res = await fetch(url, {
         method,
+        credentials: 'same-origin',
         headers: {
-            'X-CSRF-TOKEN': csrfToken(),
+            'X-XSRF-TOKEN': xsrfToken(),
             Accept: 'application/json',
             ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
         },
@@ -210,16 +212,14 @@ const downloadUrl = (p: Project) =>
         <i :class="isLight ? 'fa-solid fa-moon' : 'fa-solid fa-sun'"></i>
       </button>
 
-      <form action="/logout" method="POST">
-                    <input type="hidden" name="_token" :value="csrfToken()" />
-                    <button
-                        type="submit"
-                        class="flex items-center gap-1.5 rounded-md border border-indigo-500/30 bg-indigo-600/20 px-3 py-1.5 text-xs font-semibold text-indigo-300 transition hover:bg-indigo-600/30"
-                    >
-                        <i class="fa-solid fa-right-from-bracket"></i>
-                        <span>Logout</span>
-                    </button>
-                </form>
+      <button
+        type="button"
+        class="flex items-center gap-1.5 rounded-md border border-indigo-500/30 bg-indigo-600/20 px-3 py-1.5 text-xs font-semibold text-indigo-300 transition hover:bg-indigo-600/30"
+        @click="router.post('/logout')"
+      >
+        <i class="fa-solid fa-right-from-bracket"></i>
+        <span>Logout</span>
+      </button>
                 </div>
             </div>
         </header>

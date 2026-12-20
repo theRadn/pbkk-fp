@@ -252,17 +252,19 @@ export interface SearchResponse {
   error?: string;
 }
 
-function csrf(): string {
+function xsrfToken(): string {
   if (typeof document === 'undefined') return '';
-  return (document.querySelector('meta[name="csrf-token"]') as HTMLMetaElement)?.content || '';
+  const match = document.cookie.match(/(?:^|;\s*)XSRF-TOKEN=([^;]+)/);
+  return match ? decodeURIComponent(match[1]) : '';
 }
 
 async function post<T = any>(url: string, body: unknown): Promise<T> {
   const res = await fetch(url, {
     method: 'POST',
+    credentials: 'same-origin',
     headers: {
       'Content-Type': 'application/json',
-      'X-CSRF-TOKEN': csrf(),
+      'X-XSRF-TOKEN': xsrfToken(),
       'Accept': 'application/json',
     },
     body: JSON.stringify(body),
@@ -284,8 +286,9 @@ async function post<T = any>(url: string, body: unknown): Promise<T> {
 async function del<T = any>(url: string): Promise<T> {
   const res = await fetch(url, {
     method: 'DELETE',
+    credentials: 'same-origin',
     headers: {
-      'X-CSRF-TOKEN': csrf(),
+      'X-XSRF-TOKEN': xsrfToken(),
       'Accept': 'application/json',
     },
   });
@@ -296,7 +299,7 @@ async function del<T = any>(url: string): Promise<T> {
 }
 
 async function get<T = any>(url: string): Promise<T> {
-  const res = await fetch(url, { headers: { 'Accept': 'application/json' } });
+  const res = await fetch(url, { credentials: 'same-origin', headers: { 'Accept': 'application/json' } });
   const ct = res.headers.get('content-type') || '';
   if (ct.includes('application/json')) {
     const data = await res.json();
@@ -328,8 +331,9 @@ export function createIdeApi(routes: IdeRoutes, project = 'ide') {
       formData.append('targetDirectory', targetDirectory || '');
       return fetch(scope(routes.fileUpload), {
         method: 'POST',
+        credentials: 'same-origin',
         headers: {
-          'X-CSRF-TOKEN': csrf(),
+          'X-XSRF-TOKEN': xsrfToken(),
           'Accept': 'application/json',
         },
         body: formData,
@@ -434,3 +438,4 @@ export interface TerminalSessionResponse {
 }
 
 export type IdeApi = ReturnType<typeof createIdeApi>;
+

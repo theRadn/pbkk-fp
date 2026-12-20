@@ -806,6 +806,12 @@ async function deleteTask(id: number) {
     }
 }
 
+function xsrfToken(): string {
+    if (typeof document === 'undefined') return '';
+    const match = document.cookie.match(/(?:^|;\s*)XSRF-TOKEN=([^;]+)/);
+    return match ? decodeURIComponent(match[1]) : '';
+}
+
 async function request(
     path: string,
     data?: object,
@@ -813,13 +819,11 @@ async function request(
 ) {
     const res = await fetch('/ide/api/harness/' + path, {
         method,
+        credentials: 'same-origin',
         headers: {
             Accept: 'application/json',
             'Content-Type': 'application/json',
-            'X-CSRF-TOKEN':
-                document.querySelector<HTMLMetaElement>(
-                    'meta[name="csrf-token"]',
-                )?.content ?? '',
+            'X-XSRF-TOKEN': xsrfToken(),
         },
         body: data ? JSON.stringify(data) : undefined,
     });
