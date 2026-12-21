@@ -92,6 +92,7 @@ type Run = {
     events: RunEvent[];
     changes: Change[];
 };
+type ToolArgItem = { label: string; value: string };
 type ToolMeta = {
     icon: string;
     actionLabel: string;
@@ -99,6 +100,15 @@ type ToolMeta = {
     metaText: string | null;
     subText: string | null;
     command: string | null;
+    args: ToolArgItem[];
+};
+type TurnEventItem = {
+    id: number;
+    kind: string;
+    message: string;
+    exit_code: number | null;
+    duration_ms: number | null;
+    time_ms: number | null;
 };
 type AgentStep = ToolMeta & {
     turn: number;
@@ -108,6 +118,9 @@ type AgentStep = ToolMeta & {
     output: string | null;
     startedAtMs: number | null;
     durationMs: number | null;
+    eventCount: number;
+    exitCodes: number[];
+    turnEvents: TurnEventItem[];
 };
 
 const answer = ref('');
@@ -196,6 +209,7 @@ function parseFallbackLabel(text: string): ToolMeta {
             metaText: null,
             subText: null,
             command: target ? `read ${target}` : 'read',
+            args: target ? [{ label: 'path', value: target }] : [],
         };
     }
     if (line.startsWith('Mengedit ')) {
@@ -207,6 +221,7 @@ function parseFallbackLabel(text: string): ToolMeta {
             metaText: null,
             subText: null,
             command: target ? `edit ${target}` : 'edit',
+            args: target ? [{ label: 'path', value: target }] : [],
         };
     }
     if (line.toLowerCase().includes('patch')) {
@@ -217,6 +232,7 @@ function parseFallbackLabel(text: string): ToolMeta {
             metaText: null,
             subText: null,
             command: 'git apply --index --whitespace=nowarn',
+            args: [{ label: 'tool', value: 'patch' }],
         };
     }
     if (line.toLowerCase().includes('daftar file')) {
@@ -227,6 +243,7 @@ function parseFallbackLabel(text: string): ToolMeta {
             metaText: null,
             subText: null,
             command: 'git ls-files (tool: list)',
+            args: [{ label: 'tool', value: 'list' }],
         };
     }
     const searchMatch = line.match(/^Mencari\s+"(.+)"\s+dalam repository$/i);
@@ -238,6 +255,7 @@ function parseFallbackLabel(text: string): ToolMeta {
             metaText: null,
             subText: null,
             command: `search "${searchMatch[1]}"`,
+            args: [{ label: 'query', value: searchMatch[1] }],
         };
     }
     if (line.toLowerCase().includes('mencari')) {
@@ -248,6 +266,7 @@ function parseFallbackLabel(text: string): ToolMeta {
             metaText: null,
             subText: null,
             command: 'search',
+            args: [{ label: 'tool', value: 'search' }],
         };
     }
     if (
@@ -261,6 +280,7 @@ function parseFallbackLabel(text: string): ToolMeta {
             metaText: null,
             subText: null,
             command: 'docker run --rm <runner-image> (tool: test)',
+            args: [{ label: 'tool', value: 'test' }],
         };
     }
     if (line.toLowerCase().includes('rencana')) {
@@ -271,6 +291,7 @@ function parseFallbackLabel(text: string): ToolMeta {
             metaText: null,
             subText: null,
             command: 'plan',
+            args: [{ label: 'tool', value: 'plan' }],
         };
     }
     if (line.toLowerCase().includes('klarifikasi')) {
@@ -281,6 +302,7 @@ function parseFallbackLabel(text: string): ToolMeta {
             metaText: null,
             subText: null,
             command: 'ask',
+            args: [{ label: 'tool', value: 'ask' }],
         };
     }
     if (
@@ -294,6 +316,7 @@ function parseFallbackLabel(text: string): ToolMeta {
             metaText: null,
             subText: null,
             command: 'finish',
+            args: [{ label: 'tool', value: 'finish' }],
         };
     }
     return {
@@ -303,6 +326,7 @@ function parseFallbackLabel(text: string): ToolMeta {
         metaText: null,
         subText: null,
         command: line.slice(0, 120) || null,
+        args: [],
     };
 }
 
@@ -323,6 +347,7 @@ function describeToolCall(
                     ? requestedMsg
                     : null,
             command: 'docker run --rm <runner-image> (baseline test)',
+            args: [{ label: 'mode', value: 'baseline-deferred' }],
         };
     }
     if (replyRaw) {
@@ -346,6 +371,10 @@ function describeToolCall(
                         typeof parsed.start === 'number'
                             ? `L${start}–${start + count - 1}`
                             : null;
+                    const args: ToolArgItem[] = [];
+                    if (path) args.push({ label: 'path', value: path });
+                    args.push({ label: 'start', value: String(start) });
+                    args.push({ label: 'count', value: String(count) });
                     return {
                         icon: 'fa-regular fa-file-lines',
                         actionLabel: 'Membaca file',
@@ -353,11 +382,32 @@ function describeToolCall(
                         metaText: range,
                         subText: progress,
                         command: `read ${path ?? ''} --start ${start} --count ${count}`.trim(),
+                        args,
                     };
                 }
                 case 'edit': {
-                    const isCreateOrOverwrite =
-                        typeof parsed.old !== 'string' || parsed.old === '';
+                    const hasOld =
+                        typeof parsed.old === 'string' && parsed.old !== '';
+                    const isCreateOrOverwrite = !hasOld;
+                    const args: ToolArgItem[] = [
+                        {
+                            label: 'mode',
+                            value: isCreateOrOverwrite ? 'write' : 'replace',
+                        },
+                    ];
+                    if (path) args.push({ label: 'path', value: path });
+                    if (typeof parsed.old === 'string') {
+                        args.push({
+                            label: 'old_chars',
+                            value: String(parsed.old.length),
+                        });
+                    }
+                    if (typeof parsed.new === 'string') {
+                        args.push({
+                            label: 'new_chars',
+                            value: String(parsed.new.length),
+                        });
+                    }
                     return {
                         icon: 'fa-solid fa-pen-to-square',
                         actionLabel: isCreateOrOverwrite
@@ -367,6 +417,7 @@ function describeToolCall(
                         metaText: null,
                         subText: progress,
                         command: `edit ${path ?? ''} ${isCreateOrOverwrite ? '--mode write' : '--mode replace'}`.trim(),
+                        args,
                     };
                 }
                 case 'patch':
@@ -377,6 +428,7 @@ function describeToolCall(
                         metaText: null,
                         subText: progress,
                         command: 'git apply --index --whitespace=nowarn (tool: patch)',
+                        args: [{ label: 'tool', value: 'patch' }],
                     };
                 case 'list':
                     return {
@@ -386,6 +438,7 @@ function describeToolCall(
                         metaText: null,
                         subText: progress,
                         command: 'git ls-files (tool: list)',
+                        args: [{ label: 'tool', value: 'list' }],
                     };
                 case 'search': {
                     const rawQuery =
@@ -395,6 +448,9 @@ function describeToolCall(
                     const query = rawQuery
                         ? `"${rawQuery.slice(0, 36)}"`
                         : null;
+                    const args: ToolArgItem[] = [];
+                    if (rawQuery) args.push({ label: 'text', value: rawQuery });
+                    if (path) args.push({ label: 'path', value: path });
                     return {
                         icon: 'fa-solid fa-magnifying-glass',
                         actionLabel: 'Mencari di repositori',
@@ -402,15 +458,23 @@ function describeToolCall(
                         metaText: null,
                         subText: progress,
                         command: `search "${rawQuery}"`,
+                        args,
                     };
                 }
                 case 'plan': {
                     const filesList = Array.isArray(parsed.files)
                         ? parsed.files.filter((f): f is string => typeof f === 'string')
                         : [];
+                    const stepsList = Array.isArray(parsed.steps)
+                        ? parsed.steps.filter((s): s is string => typeof s === 'string')
+                        : [];
                     const fileCount = filesList.length
                         ? `${filesList.length} file`
                         : null;
+                    const args: ToolArgItem[] = [
+                        { label: 'files', value: String(filesList.length) },
+                        { label: 'steps', value: String(stepsList.length) },
+                    ];
                     return {
                         icon: 'fa-solid fa-list-check',
                         actionLabel: 'Menyusun rencana pengerjaan',
@@ -420,6 +484,7 @@ function describeToolCall(
                         command: filesList.length
                             ? `plan --files ${filesList.join(', ')}`
                             : 'plan',
+                        args,
                     };
                 }
                 case 'test':
@@ -431,6 +496,7 @@ function describeToolCall(
                         metaText: null,
                         subText: progress,
                         command: 'docker run --rm <runner-image> (tool: test)',
+                        args: [{ label: 'tool', value: 'test' }],
                     };
                 case 'ask': {
                     const q =
@@ -444,6 +510,7 @@ function describeToolCall(
                         metaText: null,
                         subText: progress,
                         command: q ? `ask "${q}"` : 'ask',
+                        args: q ? [{ label: 'question', value: q }] : [],
                     };
                 }
                 case 'finish':
@@ -454,6 +521,7 @@ function describeToolCall(
                         metaText: null,
                         subText: progress,
                         command: 'finish',
+                        args: [{ label: 'tool', value: 'finish' }],
                     };
             }
         } catch {
@@ -481,6 +549,7 @@ function describeToolCall(
         metaText: null,
         subText: null,
         command: null,
+        args: [],
     };
 }
 
@@ -495,7 +564,7 @@ function humanizeToolIssue(
         return 'Pemeriksaan otomatis menemukan bagian yang perlu diperbaiki — agen sedang menindaklanjuti.';
     }
     if (
-        lower.includes('old\' substring was not found') ||
+        lower.includes("old' substring was not found") ||
         lower.includes('unique exact old substring')
     ) {
         return `Mencocokkan ulang posisi baris pada ${fileLabel} — agen mencoba metode penulisan alternatif secara otomatis.`;
@@ -572,6 +641,18 @@ const steps = computed<AgentStep[]>(() => {
             (e) => e.exit_code === null && e.message.includes('DILEWATI'),
         );
 
+        const exitCodes = evs
+            .map((e) => e.exit_code)
+            .filter((c): c is number => c !== null);
+        const turnEvents: TurnEventItem[] = evs.map((e) => ({
+            id: e.id,
+            kind: e.kind,
+            message: e.message,
+            exit_code: e.exit_code,
+            duration_ms: e.duration_ms,
+            time_ms: e.time_ms,
+        }));
+
         const startedAtMs =
             lastWaitEv?.time_ms ??
             waitEv?.time_ms ??
@@ -584,7 +665,6 @@ const steps = computed<AgentStep[]>(() => {
                 ? endEv.time_ms - waitEv.time_ms
                 : (providerDoneEv?.duration_ms ?? null);
 
-        // Phase 1: Waiting for LLM response
         if (
             !providerDoneEv &&
             !providerFailedEv &&
@@ -607,14 +687,17 @@ const steps = computed<AgentStep[]>(() => {
                     ? 'Koneksi model sedang sibuk — mencoba ulang secara otomatis.'
                     : null,
                 command: null,
+                args: [],
                 deferredNote: null,
                 output: null,
                 startedAtMs,
                 durationMs,
+                eventCount: evs.length,
+                exitCodes,
+                turnEvents,
             };
         }
 
-        // Provider transport failure
         if (providerFailedEv && !replyEv) {
             const providerTitle =
                 providerDisplayNames[current.provider ?? 'senopati'] ??
@@ -630,10 +713,14 @@ const steps = computed<AgentStep[]>(() => {
                 subText: null,
                 friendlyNote: `Tidak dapat menerima respons dari ${providerTitle}. Periksa Kunci API, nama model, atau koneksi internet Anda.`,
                 command: null,
+                args: [],
                 deferredNote: null,
                 output: providerFailedEv.message,
                 startedAtMs,
                 durationMs,
+                eventCount: evs.length,
+                exitCodes,
+                turnEvents,
             };
         }
 
@@ -659,7 +746,7 @@ const steps = computed<AgentStep[]>(() => {
             (testEvs.length ? testEvs.map((t) => t.message).join('\n') : null);
         const trimmedOutput =
             rawOutput && rawOutput.trim() !== ''
-                ? rawOutput.trim().slice(0, 2400)
+                ? rawOutput.trim().slice(0, 8000)
                 : null;
 
         let state: AgentStep['state'] = 'done';
@@ -704,6 +791,9 @@ const steps = computed<AgentStep[]>(() => {
             output: trimmedOutput,
             startedAtMs,
             durationMs,
+            eventCount: evs.length,
+            exitCodes,
+            turnEvents,
         };
     });
 });
@@ -721,8 +811,16 @@ function isStepOpen(step: AgentStep): boolean {
 }
 
 function toggleStep(step: AgentStep) {
-    if (!step.friendlyNote && !step.command && !step.output && !step.subText)
+    if (
+        !step.friendlyNote &&
+        !step.command &&
+        !step.output &&
+        !step.subText &&
+        !step.args?.length &&
+        !step.turnEvents?.length
+    ) {
         return;
+    }
     expandedSteps.value[step.turn] = !isStepOpen(step);
 }
 
@@ -782,7 +880,6 @@ async function deleteTask(id: number) {
     error.value = '';
     try {
         await request('runs/' + id, undefined, 'DELETE');
-        // Tutup tugas yang dihapus, termasuk yang masih dalam proses dimuat.
         if (loadingId === id) {
             generation++;
             clearTimeout(timer);
@@ -792,7 +889,6 @@ async function deleteTask(id: number) {
             inspecting.value = undefined;
             expandedSteps.value = {};
         }
-        // Muat ulang semua halaman yang sudah terbuka agar paginasi tidak bergeser.
         const pages = page.value;
         for (let n = 1; n <= pages && (n === 1 || more.value); n++) {
             await fetchHistory(workspace, n);
@@ -1101,7 +1197,6 @@ defineExpose({ blocked, blockedReason, start });
         class="w-full min-w-0 space-y-3 overflow-x-hidden overflow-y-auto px-3.5 py-3 text-xs leading-relaxed [overflow-wrap:anywhere] text-slate-300 select-text"
         aria-label="Tugas coding"
     >
-        <!-- Riwayat Tugas -->
         <HarnessHistory
             v-if="history.length"
             :items="history"
@@ -1115,7 +1210,6 @@ defineExpose({ blocked, blockedReason, start });
             @more="selected && fetchHistory(selected, page + 1).catch(report)"
         />
 
-        <!-- Kartu Konfirmasi Simpan File Editor -->
         <div
             v-if="confirmSave"
             role="dialog"
@@ -1154,7 +1248,6 @@ defineExpose({ blocked, blockedReason, start });
             </div>
         </div>
 
-        <!-- Alert Error Jaringan / API -->
         <p
             v-if="error"
             role="alert"
@@ -1166,7 +1259,6 @@ defineExpose({ blocked, blockedReason, start });
             <span>{{ error }}</span>
         </p>
 
-        <!-- Empty State -->
         <div
             v-if="!run && !history.length"
             class="rounded-xl border border-slate-800 bg-[#0d1322] p-3.5"
@@ -1188,9 +1280,7 @@ defineExpose({ blocked, blockedReason, start });
             </p>
         </div>
 
-        <!-- Active / Selected Run -->
         <section v-if="run" class="space-y-2.5">
-            <!-- Bubble Prompt Pengguna (13px, sedikit lebih menonjol dari log agent 12px) -->
             <div class="flex justify-end">
                 <h3
                     class="w-fit max-w-[88%] rounded-2xl rounded-tr-sm border border-indigo-400/20 bg-indigo-600/90 px-3.5 py-2 text-[13px] leading-snug font-normal break-words whitespace-pre-wrap text-white shadow-sm"
@@ -1199,7 +1289,6 @@ defineExpose({ blocked, blockedReason, start });
                 </h3>
             </div>
 
-            <!-- Panel Respons & Stream Langkah Agent -->
             <div class="task-card">
                 <HarnessRunHeader
                     :run="run"
@@ -1210,7 +1299,6 @@ defineExpose({ blocked, blockedReason, start });
                     :status-dot-class="statusDotClass"
                 />
 
-                <!-- Catatan Mode Folder Workspace -->
                 <p
                     v-if="project.id === 'ide' && run.status === 'applied'"
                     class="flex items-center gap-1.5 rounded-lg border border-emerald-500/25 bg-emerald-950/25 px-2.5 py-1.5 text-[11px] text-emerald-300"
@@ -1248,7 +1336,6 @@ defineExpose({ blocked, blockedReason, start });
                     >.
                 </p>
 
-                <!-- Worker Gagal Dimulai -->
                 <div
                     v-if="
                         run.status === 'queued' &&
@@ -1276,7 +1363,6 @@ defineExpose({ blocked, blockedReason, start });
                     </button>
                 </div>
 
-                <!-- Baris Antrean Awal (sebelum iterasi ke-1 dimulai) -->
                 <div
                     v-else-if="run.status === 'queued' && !steps.length"
                     role="status"
@@ -1296,7 +1382,6 @@ defineExpose({ blocked, blockedReason, start });
                     :toggle-step="toggleStep"
                 />
 
-                <!-- Error fatal di luar iterasi (misal worker timeout / apply conflict) -->
                 <p
                     v-if="
                         fatalRunError &&
@@ -1309,7 +1394,6 @@ defineExpose({ blocked, blockedReason, start });
                     {{ fatalRunError }}
                 </p>
 
-                <!-- Info Selesai Tanpa Perubahan -->
                 <p
                     v-if="emptyReview"
                     class="rounded-lg border border-slate-800 bg-slate-900/60 px-2.5 py-2 text-[11px] text-slate-300"
@@ -1320,7 +1404,6 @@ defineExpose({ blocked, blockedReason, start });
 
                 <HarnessVerificationCard :run="run" />
 
-                <!-- Fitur Meminta Klarifikasi / Input Pengguna (awaiting_input) -->
                 <div
                     v-if="run.status === 'awaiting_input'"
                     class="space-y-2.5 rounded-xl border border-amber-500/40 bg-amber-950/20 p-3"
@@ -1374,7 +1457,6 @@ defineExpose({ blocked, blockedReason, start });
                     </div>
                 </div>
 
-                <!-- Daftar File Berubah & Review Diff -->
                 <div
                     v-if="run.changes.length"
                     class="space-y-1.5 rounded-lg border border-slate-800 bg-[#0b1120] p-2.5"
@@ -1436,7 +1518,6 @@ defineExpose({ blocked, blockedReason, start });
                     @close="inspecting = undefined"
                 />
 
-                <!-- Patch Mentah & Diagnostik Transkrip (Lipat di bawah agar tampilan utama tetap bersih) -->
                 <details v-if="run.patch" class="task-detail group">
                     <summary
                         class="flex items-center justify-between text-[11px] text-slate-400"
@@ -1559,7 +1640,6 @@ defineExpose({ blocked, blockedReason, start });
                     </div>
                 </details>
 
-                <!-- Baris Tombol Aksi Utama (Terapkan / Tolak / Batalkan) -->
                 <div
                     v-if="
                         ['queued', 'running'].includes(run.status) ||
