@@ -34,6 +34,20 @@ class SiteController extends Controller
 
         $request->query->set('project', (string) $space->id);
 
+        if ($path === '') {
+            $entry = $this->resolveRootEntry();
+            abort_unless($entry !== null, 404);
+
+            $targetPath = rtrim($request->getBaseUrl() . '/' . ltrim($request->getPathInfo(), '/'), '/');
+            $targetPath = '/site/' . $project . '/' . $entry;
+            $query = $request->getQueryString();
+            if ($query !== null && $query !== '') {
+                $targetPath .= '?' . $query;
+            }
+
+            return redirect($targetPath, 302);
+        }
+
         $fullPath = $this->resolveProjectFile($path);
         abort_unless($fullPath && is_file($fullPath), 404);
 
@@ -55,18 +69,26 @@ class SiteController extends Controller
         ]);
     }
 
+    /** Cari file entry root proyek (index.php, lalu index.html). */
+    private function resolveRootEntry(): ?string
+    {
+        foreach (['index.php', 'index.html'] as $candidate) {
+            $resolved = $this->files->resolveExistingPath($candidate);
+            if ($resolved && is_file($resolved)) {
+                return $candidate;
+            }
+        }
+
+        return null;
+    }
+
     /** Path kosong → index.php, lalu index.html; selain itu resolve path relatif secara aman. */
     private function resolveProjectFile(string $path): ?string
     {
         if ($path === '') {
-            foreach (['index.php', 'index.html'] as $candidate) {
-                $resolved = $this->files->resolveExistingPath($candidate);
-                if ($resolved && is_file($resolved)) {
-                    return $resolved;
-                }
-            }
+            $entry = $this->resolveRootEntry();
 
-            return null;
+            return $entry !== null ? $this->files->resolveExistingPath($entry) : null;
         }
 
         return $this->files->resolveExistingPath($path);
